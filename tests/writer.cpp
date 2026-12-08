@@ -116,6 +116,26 @@ int main() {
         }
         CHECK(!objects_inside_streams(read(two_path)));
 
+        const auto mixed_path = directory / "mixed.pdf"; // a landscape page between portrait ones
+        {
+            sc::pdflite::writer mixed{mixed_path};
+            mixed.draw(sc::graphics::text{"portrait", {72, 72}});
+            mixed.new_page(sc::graphics::page_size::A4, sc::graphics::orientation::landscape);
+            CHECK_EQ(mixed.page(), 2u);
+            CHECK_NEAR(mixed.page_width(), 841.8898, 1e-4);
+            CHECK_NEAR(mixed.page_height(), 595.2756, 1e-4);
+            mixed.draw(sc::graphics::text{"landscape", {72, 72}});
+            mixed.add_link("https://example.com/wide", {72, 500, 100, 20});
+            mixed.new_page();
+            CHECK_NEAR(mixed.page_height(), 841.8898, 1e-4); // the file's size again
+            mixed.set_page(2);
+            CHECK_NEAR(mixed.page_width(), 841.8898, 1e-4);
+        }
+        const auto mixed = read(mixed_path);
+        CHECK(contains(mixed, "/Count 3"));
+        CHECK(std::regex_search(mixed, std::regex{R"(/MediaBox \[0 0 841\.8\d* 595\.27\d*\])"}));
+        CHECK(!objects_inside_streams(mixed));
+
         sc::pdflite::writer legal{directory / "legal.pdf", sc::graphics::page_size::legal};
         CHECK_EQ(legal.page_height(), 1008.0);
         sc::pdflite::writer a5{directory / "a5.pdf", sc::graphics::page_size::A5};

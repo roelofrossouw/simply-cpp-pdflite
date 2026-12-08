@@ -47,6 +47,10 @@ namespace sc::pdflite {
         // Adds a page after the last one and makes it current.
         void new_page();
 
+        // The same, of its own size and orientation (a landscape page among portrait ones). Pages
+        // set_page() adds have the file's.
+        void new_page(graphics::page_size size, graphics::orientation turned = graphics::orientation::portrait);
+
         // Makes page (counting from 1) current, adding pages up to it when there are fewer.
         void set_page(unsigned page);
 

@@ -103,6 +103,11 @@ namespace sc::pdflite {
         impl_->document.add_page();
     }
 
+    void writer::new_page(const graphics::page_size size, const graphics::orientation turned) {
+        impl_->check_open();
+        impl_->document.add_page(size, turned);
+    }
+
     void writer::set_page(const unsigned page) {
         impl_->check_open();
         if (page == 0) throw std::out_of_range("sc::pdflite::writer::set_page: pages count from 1");
