@@ -56,12 +56,40 @@ namespace sc::pdflite {
             page.state(document.graphics_state(std::clamp(fill_alpha, 0.0, 1.0), std::clamp(stroke_alpha, 0.0, 1.0)));
         }
 
-        // Fills (by the fill's rule) and/or strokes shape; whichever is none is left out.
+        // The shading a gradient paints, and the placement content::shade() draws it through.
+        std::pair<std::string, sc::transform> shading(const sc::graphics::gradient &paint) {
+            std::vector<pdflite::document::shading_stop> stops;
+            for (const auto &[offset, colour]: paint.stops()) stops.push_back({offset, colour.red(), colour.green(), colour.blue()});
+            if (const auto *line = paint.linear()) return {document.axial_shading(line->from(), line->to(), stops), {}};
+            const auto &round = *paint.radial();
+            return {document.radial_shading(round.focus(), round.focus_radius(), round.centre(), round.radius(), stops), round.placement()};
+        }
+
+        // Fills (by the fill's rule) and/or strokes shape; whichever is none is left out. A gradient
+        // fill is a shading clipped to the shape, at its stops' average alpha (PDF's shadings have
+        // none of their own).
         void paint(const sc::graphics::appearance &look, const sc::path &shape) {
             const auto &stroke = look.stroke();
             const auto &fill = look.fill();
             auto &page = content();
             const bool stroked = stroke.visible(), filled = fill.visible();
+            const bool even_odd = fill.rule() == graphics::fill_rule::even_odd;
+            if (filled && fill.gradient()) {
+                double alpha = 0;
+                for (const auto &stop: fill.gradient()->stops()) alpha += stop.colour.alpha();
+                alpha /= static_cast<double>(fill.gradient()->stops().size());
+                const auto [resource, placement] = shading(*fill.gradient());
+                page.save();
+                set_alpha(page, alpha, 1);
+                page.path(shape);
+                page.clip(even_odd);
+                page.end_path();
+                page.shade(resource, placement);
+                page.restore();
+                if (!stroked) return;
+                paint(sc::graphics::appearance{stroke, sc::graphics::fill::none()}, shape);
+                return;
+            }
             page.save();
             set_alpha(page, filled ? fill.colour().alpha() : 1, stroked ? stroke.colour().alpha() : 1);
             if (filled) page.fill_colour(fill.colour().red(), fill.colour().green(), fill.colour().blue());
@@ -70,7 +98,7 @@ namespace sc::pdflite {
                 page.stroke_colour(stroke.colour().red(), stroke.colour().green(), stroke.colour().blue());
             }
             page.path(shape);
-            page.paint(filled, stroked, fill.rule() == graphics::fill_rule::even_odd);
+            page.paint(filled, stroked, even_odd);
             page.restore();
         }
 

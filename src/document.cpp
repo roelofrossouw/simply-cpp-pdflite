@@ -142,6 +142,11 @@ namespace sc::pdflite {
             for (const auto &[key, resource]: done.states) states.add(resource, reference{states_.at(key)});
             resources.add("ExtGState", states);
         }
+        if (!done.shadings.empty()) {
+            dictionary shadings;
+            for (const auto &[key, resource]: done.shadings) shadings.add(resource, reference{shadings_.at(key).first});
+            resources.add("Shading", shadings);
+        }
         return form{std::make_shared<const form::recorded>(form::recorded{done.width, done.height, done.content.text(), std::move(resources)})};
     }
 
@@ -168,6 +173,67 @@ namespace sc::pdflite {
         const std::pair key{fill_alpha, stroke_alpha};
         auto &page = target();
         return page_name(page.states, key, [&] { if (!states_.contains(key)) states_[key] = file_.allocate(); }, "GS", page.states.size() + 1);
+    }
+
+    namespace {
+        // The colour function of a shading's stops (7.10): one straight mix (type 2) between each two
+        // stops, stitched together (type 3) when there's more than one, over 0 to 1.
+        object stop_function(const std::vector<document::shading_stop> &stops) {
+            if (stops.empty()) throw std::invalid_argument("sc::pdflite: a shading without stops");
+            for (std::size_t i = 0; i < stops.size(); ++i) {
+                const auto &stop = stops[i];
+                if (!(stop.offset >= 0 && stop.offset <= 1)) throw std::invalid_argument("sc::pdflite: a shading stop's offset outside 0 to 1");
+                if (i > 0 && stop.offset < stops[i - 1].offset) throw std::invalid_argument("sc::pdflite: shading stops out of order");
+                for (const double channel: {stop.red, stop.green, stop.blue})
+                    if (!(channel >= 0 && channel <= 1)) throw std::invalid_argument("sc::pdflite: a shading colour outside 0 to 1");
+            }
+            const auto colour = [](const document::shading_stop &stop) { return array{stop.red, stop.green, stop.blue}; };
+            const auto mix = [&](const document::shading_stop &from, const document::shading_stop &to) {
+                return dictionary{{"FunctionType", 2}, {"Domain", array{0, 1}}, {"C0", colour(from)}, {"C1", colour(to)}, {"N", 1}};
+            };
+            // The first and last colours carry on to 0 and 1; stops at the same offset make a hard edge
+            // (no stretch between them).
+            std::vector<document::shading_stop> all;
+            if (stops.front().offset > 0) all.push_back({0, stops.front().red, stops.front().green, stops.front().blue});
+            all.insert(all.end(), stops.begin(), stops.end());
+            if (stops.back().offset < 1) all.push_back({1, stops.back().red, stops.back().green, stops.back().blue});
+            std::vector<dictionary> mixes;
+            array bounds, encode;
+            for (std::size_t i = 1; i < all.size(); ++i) {
+                if (all[i].offset <= all[i - 1].offset) continue;
+                if (!mixes.empty()) bounds.push_back(all[i - 1].offset);
+                mixes.push_back(mix(all[i - 1], all[i]));
+                encode.push_back(0);
+                encode.push_back(1);
+            }
+            if (mixes.empty()) return mix(all.back(), all.back()); // every stop at one offset
+            if (mixes.size() == 1) return mixes.front();
+            array functions;
+            for (auto &each: mixes) functions.push_back(std::move(each));
+            return dictionary{{"FunctionType", 3}, {"Domain", array{0, 1}}, {"Functions", functions}, {"Bounds", bounds}, {"Encode", encode}};
+        }
+    }
+
+    std::string document::axial_shading(const sc::point &from, const sc::point &to, const std::vector<shading_stop> &stops) {
+        check_open();
+        return shading(dictionary{{"ShadingType", 2}, {"ColorSpace", name{"DeviceRGB"}}, {"Coords", array{from.x(), from.y(), to.x(), to.y()}},
+                                  {"Function", stop_function(stops)}, {"Extend", array{true, true}}});
+    }
+
+    std::string document::radial_shading(const sc::point &focus, const double focus_radius, const sc::point &centre, const double radius,
+                                         const std::vector<shading_stop> &stops) {
+        check_open();
+        if (!(focus_radius >= 0) || !(radius >= 0)) throw std::invalid_argument("sc::pdflite: a shading circle with a negative radius");
+        return shading(dictionary{{"ShadingType", 3}, {"ColorSpace", name{"DeviceRGB"}},
+                                  {"Coords", array{focus.x(), focus.y(), focus_radius, centre.x(), centre.y(), radius}}, {"Function", stop_function(stops)},
+                                  {"Extend", array{true, true}}});
+    }
+
+    std::string document::shading(dictionary entries) {
+        auto key = entries.write();
+        auto &page = target();
+        return page_name(page.shadings, key, [&] { if (!shadings_.contains(key)) shadings_.emplace(key, std::pair{file_.allocate(), std::move(entries)}); }, "Sh",
+                         page.shadings.size() + 1);
     }
 
     std::string document::image(const pdflite::image &picture) { return placed(picture, std::nullopt); }
@@ -342,6 +408,11 @@ namespace sc::pdflite {
                 for (const auto &[key, resource]: page.states) states.add(resource, reference{states_.at(key)});
                 resources.add("ExtGState", states);
             }
+            if (!page.shadings.empty()) {
+                dictionary shadings;
+                for (const auto &[key, resource]: page.shadings) shadings.add(resource, reference{shadings_.at(key).first});
+                resources.add("Shading", shadings);
+            }
             // Link annotations (12.5.6.5): printed (/F 4), no border.
             array annotations;
             for (const auto &each: page.links) {
@@ -370,6 +441,7 @@ namespace sc::pdflite {
 
         for (const auto &[alphas, id]: states_)
             file_.write(id, dictionary{{"Type", name{"ExtGState"}}, {"ca", alphas.first}, {"CA", alphas.second}});
+        for (const auto &[key, written]: shadings_) file_.write(written.first, written.second);
 
         for (const auto &[key, written]: images_) as_written(written)->write(file_, written.id);
         // Last: the subsets hold every glyph the pages used.

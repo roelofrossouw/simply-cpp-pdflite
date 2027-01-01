@@ -45,6 +45,10 @@ What it writes so far:
   `end_form()`, which returns it to place like a picture. The writer draws a shared
   `sc::graphics::drawing` (`canvas.draw(shared_ptr, box)`) so: one form however often it's shown,
   its text in the embedded fonts as the pages' is.
+- **Gradients** (8.7.4.5 shadings): `document::axial_shading()` and `radial_shading()` make a
+  shading resource from colour stops, and `content::shade()` paints it over the current clip. The
+  writer fills a shape with an `sc::graphics::linear_gradient` or `radial_gradient` so, clipped to
+  the shape (at the stops' average alpha: PDF shadings have none of their own).
 - **Embedded fonts** (`pdflite/font.h`): any font FreeType reads, found as an `sc::graphics::font` asks
   (fontconfig) or from a file, embedded as a subset of the glyphs used: a TrueType program made
   from FreeType's outlines (a variable font's at the instance asked for, a CFF font's curves turned

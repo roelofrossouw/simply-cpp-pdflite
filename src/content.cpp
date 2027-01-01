@@ -190,6 +190,17 @@ namespace sc::pdflite {
         draw(resource, sc::transform{where.width(), 0, 0, where.height(), where.left(), where.top()});
     }
 
+    void content::shade(const std::string_view resource, const sc::transform &placement) {
+        outside_text("sh");
+        // The shading's coordinates are y down, as the placement's are: only the page's flip after
+        // it, y -> h - y, giving [a -b c -d e (h - f)].
+        const auto &m = placement;
+        op("q");
+        op(number(m.a()) + " " + number(-m.b()) + " " + number(m.c()) + " " + number(-m.d()) + " " + number(m.e()) + " " + number(height_ - m.f()) + " cm");
+        op(name{resource}.write() + " sh");
+        op("Q");
+    }
+
     void content::show(const std::string_view bytes) {
         if (!in_text_) throw std::logic_error("sc::pdflite: Tj outside a text object (BT first)");
         if (!font_set_) throw std::logic_error("sc::pdflite: Tj before a font is set (Tf)");

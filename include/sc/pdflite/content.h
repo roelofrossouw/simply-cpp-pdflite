@@ -70,6 +70,12 @@ namespace sc::pdflite {
         // undistorted one).
         void draw(std::string_view resource, const sc::rect &where);
 
+        // A shading (sh, 8.7.4.5), a resource name such as "Sh1" (document::axial_shading(),
+        // radial_shading()), over all of the current clip: its coordinates (y down, as these are)
+        // drawn through placement. Inside q ... Q, so the placement doesn't stay. Clip to the shape
+        // to be painted first. Not in a text object, nor while a path is open.
+        void shade(std::string_view resource, const sc::transform &placement = {});
+
         [[nodiscard]] const std::string &text() const { return text_; }
 
         // Whether it ends where it may: no unbalanced q, open text object or unfinished path.

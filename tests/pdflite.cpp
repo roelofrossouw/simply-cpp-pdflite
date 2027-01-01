@@ -913,6 +913,55 @@ int main() {
     } // the destructor reports the same mistake on std::cerr
     fs::remove(fs::temp_directory_path() / "sc-pdflite-missing-page.pdf");
 
+    SECTION("Gradients: shadings clipped to their shapes, linear and radial, also inside forms");
+    {
+        const auto gradients_file = output() / "gradients.pdf";
+        {
+            sc::pdflite::writer pdf{gradients_file};
+            const sc::graphics::linear_gradient across{{50, 0}, {250, 0}, {{0, sc::color::Red}, {0.5, sc::color{"#ffd700"}}, {1, sc::color::Blue}}};
+            pdf.draw(sc::rect{50, 50, 200, 100}, sc::graphics::appearance{sc::graphics::stroke{sc::color::Black, 2}, across});
+            const sc::graphics::radial_gradient glow{{400, 100}, 60, {380, 80}, 0, {{0, sc::color::White}, {1, sc::color{"#003366"}}}};
+            pdf.draw(sc::circle{{400, 100}, 60}, sc::graphics::appearance::filled(glow));
+            // An ellipse: a unit circle placed 100 wide, 40 high; half transparent.
+            const auto oval = sc::graphics::radial_gradient{{0, 0}, 1, {{0, sc::color{1, 1, 1, 0.5}}, {1, sc::color{0, 0.5, 0, 0.5}}}}
+                                  .transformed(sc::transform::scale(100, 40).then(sc::transform::translate(150, 250)));
+            pdf.draw(sc::rect{50, 210, 200, 80}, sc::graphics::appearance::filled(oval));
+            // In a shared drawing: the shading is in the form's resources.
+            sc::graphics::drawing badge{{100, 100}};
+            badge.draw(sc::circle{{50, 50}, 45}, sc::graphics::appearance::filled(sc::graphics::radial_gradient{{50, 50}, 45, {{0, sc::color{"#ffd700"}}, {1, sc::color::Red}}}));
+            const auto shared = std::make_shared<const sc::graphics::drawing>(std::move(badge));
+            for (int i = 0; i < 4; ++i) pdf.draw(shared, sc::rect{50.0 + i * 110, 320, 100, 100});
+        }
+        const auto file = read(gradients_file);
+        CHECK(contains(file, "/ShadingType 2"));
+        CHECK(contains(file, "/ShadingType 3"));
+        CHECK(contains(file, "/FunctionType 3")); // three stops: two mixes stitched
+        CHECK(contains(file, "/Shading <<"));
+        CHECK(contains(file, "/Subtype /Form"));
+        CHECK(structure_problem(file).empty());
+
+        // Shadings the document is asked for directly: the same one is one resource; mistakes throw.
+        document pdf{fs::temp_directory_path() / "sc-pdflite-shadings.pdf", {200, 200}};
+        const std::vector<document::shading_stop> stops{{0, 1, 0, 0}, {1, 0, 0, 1}};
+        const auto first = pdf.axial_shading({0, 0}, {100, 0}, stops);
+        CHECK_EQ(first, std::string{"Sh1"});
+        CHECK_EQ(pdf.axial_shading({0, 0}, {100, 0}, stops), first);
+        CHECK_EQ(pdf.radial_shading({50, 50}, 0, {50, 50}, 40, stops), std::string{"Sh2"});
+        CHECK_THROWS_AS((void) pdf.axial_shading({0, 0}, {1, 0}, {}), std::invalid_argument);
+        CHECK_THROWS_AS((void) pdf.axial_shading({0, 0}, {1, 0}, {{1, 0, 0, 0}, {0, 0, 0, 0}}), std::invalid_argument); // out of order
+        CHECK_THROWS_AS((void) pdf.axial_shading({0, 0}, {1, 0}, {{0, 2, 0, 0}}), std::invalid_argument);
+        CHECK_THROWS_AS((void) pdf.radial_shading({0, 0}, -1, {0, 0}, 1, stops), std::invalid_argument);
+        pdf.page_content().save();
+        pdf.page_content().rectangle(10, 10, 100, 100);
+        pdf.page_content().clip();
+        pdf.page_content().end_path();
+        pdf.page_content().shade(first);
+        pdf.page_content().restore();
+        CHECK(contains(pdf.page_content().text(), "/Sh1 sh"));
+        pdf.close();
+        fs::remove(fs::temp_directory_path() / "sc-pdflite-shadings.pdf");
+    }
+
     SECTION("Mistakes");
     {
         {

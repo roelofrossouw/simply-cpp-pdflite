@@ -125,6 +125,22 @@ namespace sc::pdflite {
         // alpha outside 0 to 1.
         std::string graphics_state(double fill_alpha, double stroke_alpha = 1);
 
+        // A colour along a shading: at offset (0 to 1), red, green and blue (0 to 1).
+        struct shading_stop {
+            double offset;
+            double red, green, blue;
+        };
+
+        // The resource name ("Sh1") of a shading (8.7.4.5), painted with content::shade(): colours
+        // changing along the line from -> to (axial), or between the circles (focus, focus_radius)
+        // and (centre, radius) (radial), in the coordinates shade() places it through (y down). Past
+        // the ends the end colours carry on. In the current page's (or form's) resources, and the
+        // file's once. Throws std::invalid_argument for no stops, an offset outside 0 to 1 or out of
+        // order, a colour outside 0 to 1, or a negative radius.
+        std::string axial_shading(const sc::point &from, const sc::point &to, const std::vector<shading_stop> &stops);
+        std::string radial_shading(const sc::point &focus, double focus_radius, const sc::point &centre, double radius,
+                                   const std::vector<shading_stop> &stops);
+
         // UTF-8 text in WinAnsiEncoding, the built-in fonts' bytes; nullopt when a character isn't
         // in it. Throws std::invalid_argument on malformed UTF-8.
         [[nodiscard]] static std::optional<std::string> win_ansi(std::string_view utf8);
@@ -174,6 +190,7 @@ namespace sc::pdflite {
             std::map<const void *, std::string> images;           // each picture (by its identity): its name here
             std::map<const void *, std::string> embedded;         // each embedded font (by its identity): its name here
             std::map<std::pair<double, double>, std::string> states; // each graphics state (fill, stroke alpha): its name here
+            std::map<std::string, std::string> shadings;               // each shading (by its dictionary's text): its name here
             struct link {
                 array rect;                         // [left bottom right top], in PDF's coordinates
                 std::optional<pdflite::string> uri; // a URI action's, or else a page and a top
@@ -189,6 +206,9 @@ namespace sc::pdflite {
             double top;
             int level;
         };
+
+        // The name of the shading written as entries, in the current page's resources.
+        std::string shading(dictionary entries);
 
         // where as PDF's Rect, [left bottom right top] with y up.
         [[nodiscard]] array rect_of(const sc::rect &where) const;
@@ -232,6 +252,7 @@ namespace sc::pdflite {
         };
         std::map<const void *, written_font> embedded_; // by the font's identity
         std::map<std::pair<double, double>, std::uint32_t> states_; // each graphics state: its object
+        std::map<std::string, std::pair<std::uint32_t, dictionary> > shadings_; // each shading, by its text: its object and dictionary
         std::map<std::string, pdflite::string> info_;
         std::vector<outline_item> outline_;
         std::shared_ptr<const encryption> encryption_;
