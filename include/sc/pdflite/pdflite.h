@@ -30,6 +30,7 @@
 #include <sc/pdflite/jpeg.h>
 #include <sc/pdflite/png.h>
 #include <sc/pdflite/svg.h>
+#include <sc/pdflite/form.h>
 #include <sc/pdflite/font.h>
 #include <sc/pdflite/encryption.h>
 #include <sc/pdflite/document.h>

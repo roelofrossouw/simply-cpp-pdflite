@@ -1,12 +1,15 @@
 // Writes PDFs into the temporary directory and checks what the files hold: pages, sizes, links,
 // fonts, images and SVG drawings, plus the mistakes that throw.
 #include <sc/pdflite/writer.h>
+#include <sc/pdflite/document.h>
+#include <sc/pdflite/reader.h>
 
 #include "sc_test.h"
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -307,6 +310,64 @@ int main() {
             second.draw(sc::graphics::text{"Moved", {72, 72}});
         }
         CHECK(read(path).starts_with("%PDF-1.7"));
+    }
+
+    SECTION("Shared drawings: each written once, as a form, placed for every use");
+    {
+        auto made = sc::graphics::drawing::from_svg(badge);
+        made.add(sc::graphics::text{"Shared", {60, 60}, sc::graphics::font{"sans-serif", 14}}, sc::color::White);
+        for (int i = 0; i < 300; ++i) // detail enough that copies of it weigh more than the font
+            made.add(sc::line{{5.0 + (i * 37) % 190, 5.0 + (i * 53) % 90}, {5.0 + (i * 71) % 190, 5.0 + (i * 29) % 90}}, sc::graphics::stroke{sc::color::Black, 0.3});
+        const auto shared = std::make_shared<const sc::graphics::drawing>(std::move(made));
+        // A drawing that holds the first twice: forms in a form.
+        sc::graphics::drawing pair{{400, 100}};
+        pair.draw(shared, {0, 0, 200, 100});
+        pair.draw(shared, {200, 0, 200, 100});
+        const auto outer = std::make_shared<const sc::graphics::drawing>(std::move(pair));
+
+        const auto path = directory / "shared.pdf", copies = directory / "copies.pdf";
+        {
+            sc::pdflite::writer pdf{path};
+            sc::pdflite::writer copied{copies};
+            for (int page = 0; page < 3; ++page) {
+                if (page > 0) {
+                    pdf.new_page();
+                    copied.new_page();
+                }
+                for (int i = 0; i < 20; ++i) {
+                    const sc::rect box{20.0 + (i % 4) * 140, 20.0 + (i / 4) * 80, 120, 60};
+                    CHECK_NOTHROW(pdf.draw(shared, box));
+                    copied.draw(*shared, box);
+                }
+            }
+            CHECK_NOTHROW(pdf.draw(outer, {20, 600, 400, 100}));
+            // Recorded first, drawn later: the inset keeps it shared.
+            sc::graphics::drawing recorded{{595, 842}};
+            recorded.draw(shared, {20, 720, 120, 60});
+            CHECK_NOTHROW(pdf.draw(recorded));
+        }
+        const auto file = read(path);
+        std::size_t forms = 0;
+        for (auto at = file.find("/Subtype /Form"); at != std::string::npos; at = file.find("/Subtype /Form", at + 1)) ++forms;
+        CHECK_EQ(forms, std::size_t{2}); // the badge, and the pair of them
+        CHECK(!objects_inside_streams(file));
+        CHECK(contains(file, "/FontFile2")); // its text in the embedded font, as the page's is
+        CHECK(std::filesystem::file_size(path) * 3 < std::filesystem::file_size(copies));
+        CHECK_EQ(sc::pdflite::reader{path}.page_count(), std::size_t{3});
+
+        // Recording mistakes.
+        sc::pdflite::document doc{directory / "forms.pdf"};
+        CHECK_THROWS_AS((void) doc.end_form(), std::logic_error);
+        CHECK_THROWS_AS(doc.begin_form({0, 10}), std::invalid_argument);
+        doc.begin_form({100, 50});
+        doc.page_content().save();
+        CHECK_THROWS_AS((void) doc.end_form(), std::logic_error); // an open q
+        doc.begin_form({100, 50});
+        CHECK_THROWS_AS(doc.close(), std::logic_error); // still recording
+        const auto form = doc.end_form();
+        CHECK_EQ(form.size().width(), 100.0);
+        doc.page_content().draw(doc.image(form), sc::rect{10, 10, 100, 50});
+        CHECK_NOTHROW(doc.close());
     }
 
     SECTION("Mistakes");

@@ -1,5 +1,7 @@
 #include <sc/pdflite/writer.h>
 
+#include <sc/pdflite/form.h>
+
 #include <sc/pdflite/pdflite.h>
 #include <sc/graphics/standard_font.h>
 #include <sc/core/utf8.h>
@@ -26,6 +28,8 @@ namespace sc::pdflite {
         // Each bitmap read once, by its bytes (copies share them), held so their address isn't another's.
         std::map<const std::string *, std::pair<sc::graphics::bitmap, std::shared_ptr<const pdflite::image> > > bitmaps;
         std::map<std::filesystem::path, std::shared_ptr<const pdflite::image> > files;
+        // Each shared drawing's form, by the drawing (held, so its address isn't another's).
+        std::map<const sc::graphics::drawing *, std::pair<std::shared_ptr<const sc::graphics::drawing>, pdflite::form> > forms;
 
         impl(const std::filesystem::path &filename, const graphics::page_size size, const graphics::orientation turned) : document(filename, size, turned) {
         }
@@ -264,6 +268,32 @@ namespace sc::pdflite {
         // Its unit square's sides, as drawn: what a lower resolution goes by.
         const sc::size_<distance> shown{std::hypot(placement.a(), placement.b()), std::hypot(placement.c(), placement.d())};
         impl_->content().draw(impl_->document.image(*found->second.second, shown), placement);
+    }
+
+    void writer::paint_drawing(const std::shared_ptr<const graphics::drawing> &picture, const transform &placement) {
+        impl_->check_open();
+        if (!picture) return;
+        const rect frame = picture->frame();
+        if (!(frame.width() > 0 && frame.height() > 0)) return;
+        auto found = impl_->forms.find(picture.get());
+        if (found == impl_->forms.end()) {
+            auto &document = impl_->document;
+            document.begin_form(sc::size_<distance>{frame.width(), frame.height()});
+            try {
+                // The frame's top-left corner at the form's.
+                if (frame.left() != 0 || frame.top() != 0) document.page_content().transform(1, 0, 0, 1, -frame.left(), -frame.top());
+                draw(*picture);
+            } catch (...) {
+                try {
+                    (void) document.end_form();
+                } catch (...) {
+                    // Left unfinished by what failed (an open q): the form is dropped all the same.
+                }
+                throw;
+            }
+            found = impl_->forms.emplace(picture.get(), std::pair{picture, document.end_form()}).first;
+        }
+        impl_->content().draw(impl_->document.image(found->second.second), sc::graphics::figure::filling(frame).then(placement));
     }
 
     void writer::paint_path(const path &shape, const sc::graphics::appearance &look) {

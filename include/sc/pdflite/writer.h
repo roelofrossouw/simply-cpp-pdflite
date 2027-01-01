@@ -114,6 +114,11 @@ namespace sc::pdflite {
         // Throws std::runtime_error when it can't be read.
         void paint_bitmap(const graphics::bitmap &picture, const transform &placement) override;
 
+        // Each shared drawing is written into the file once, as a form XObject (form.h) of its
+        // frame (its page, else its bounds) drawn as this writer draws, fonts embedded; every use
+        // places that form. Nothing of it is drawn outside its frame.
+        void paint_drawing(const std::shared_ptr<const graphics::drawing> &picture, const transform &placement) override;
+
         // In points, in the font fontconfig finds (std::runtime_error when there's none). x and cap
         // heights are what the font declares, or else the letter's own height.
         double measure_width(const graphics::text &sample) override;

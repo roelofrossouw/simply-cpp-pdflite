@@ -103,14 +103,51 @@ namespace sc::pdflite {
         current_ = page - 1;
     }
 
+    document::page_state &document::target() { return forms_.empty() ? pages_[current_] : forms_.back(); }
+
     content &document::page_content() {
         check_open();
-        return pages_[current_].content;
+        return target().content;
+    }
+
+    void document::begin_form(const sc::size_<sc::distance> &size) {
+        check_open();
+        const double width = size.width().points(), height = size.height().points();
+        if (!(width > 0 && height > 0 && std::isfinite(width) && std::isfinite(height)))
+            throw std::invalid_argument("sc::pdflite: a form's size isn't above 0 and finite");
+        forms_.push_back({0, width, height, pdflite::content{size.height()}, {}, {}});
+    }
+
+    form document::end_form() {
+        check_open();
+        if (forms_.empty()) throw std::logic_error("sc::pdflite: end_form() without begin_form()");
+        page_state done = std::move(forms_.back());
+        forms_.pop_back();
+        if (!done.content.complete()) throw std::logic_error("sc::pdflite: a form's content isn't complete (an open q, text object or path)");
+        // Its resources are the objects the file will hold, numbered already.
+        dictionary resources;
+        if (!done.fonts.empty() || !done.embedded.empty()) {
+            dictionary fonts;
+            for (const auto &[which, resource]: done.fonts) fonts.add(resource, reference{fonts_.at(which)});
+            for (const auto &[key, resource]: done.embedded) fonts.add(resource, reference{embedded_.at(key).id});
+            resources.add("Font", fonts);
+        }
+        if (!done.images.empty()) {
+            dictionary xobjects;
+            for (const auto &[key, resource]: done.images) xobjects.add(resource, reference{images_.at(key).id});
+            resources.add("XObject", xobjects);
+        }
+        if (!done.states.empty()) {
+            dictionary states;
+            for (const auto &[key, resource]: done.states) states.add(resource, reference{states_.at(key)});
+            resources.add("ExtGState", states);
+        }
+        return form{std::make_shared<const form::recorded>(form::recorded{done.width, done.height, done.content.text(), std::move(resources)})};
     }
 
     std::string document::standard_font(const sc::graphics::standard_font::face which) {
         check_open();
-        auto &page = pages_[current_];
+        auto &page = target();
         return page_name(page.fonts, which, [&] { if (!fonts_.contains(which)) fonts_[which] = file_.allocate(); },
                          "F", page.fonts.size() + page.embedded.size() + 1);
     }
@@ -118,7 +155,7 @@ namespace sc::pdflite {
     std::string document::font(const pdflite::font &embedded) {
         check_open();
         const void *key = embedded.identity();
-        auto &page = pages_[current_];
+        auto &page = target();
         // Numbered after the page's built-in fonts too, so the two never share a name.
         return page_name(page.embedded, key, [&] { if (!embedded_.contains(key)) embedded_.emplace(key, written_font{embedded, file_.allocate()}); },
                          embedded.prefix(), page.fonts.size() + page.embedded.size() + 1);
@@ -129,7 +166,7 @@ namespace sc::pdflite {
         if (!(fill_alpha >= 0 && fill_alpha <= 1) || !(stroke_alpha >= 0 && stroke_alpha <= 1))
             throw std::invalid_argument("sc::pdflite: an alpha outside 0 to 1");
         const std::pair key{fill_alpha, stroke_alpha};
-        auto &page = pages_[current_];
+        auto &page = target();
         return page_name(page.states, key, [&] { if (!states_.contains(key)) states_[key] = file_.allocate(); }, "GS", page.states.size() + 1);
     }
 
@@ -157,7 +194,8 @@ namespace sc::pdflite {
         } else {
             written.unsized = true;
         }
-        auto &page = pages_[current_];
+        if (!forms_.empty()) written.unsized = true; // its size on the page isn't known
+        auto &page = target();
         return page_name(page.images, key, [] {}, picture.prefix(), page.images.size() + 1);
     }
 
@@ -265,6 +303,7 @@ namespace sc::pdflite {
     void document::close() {
         if (file_.finished()) return;
         // Everything is checked before anything is written, so a mistake leaves nothing half-done.
+        if (!forms_.empty()) throw std::logic_error("sc::pdflite: a form is still being recorded (begin_form() without end_form())");
         for (std::size_t i = 0; i < pages_.size(); ++i)
             if (!pages_[i].content.complete())
                 throw std::logic_error("sc::pdflite: page " + std::to_string(i + 1) + "'s content isn't complete (an open q, text object or path)");

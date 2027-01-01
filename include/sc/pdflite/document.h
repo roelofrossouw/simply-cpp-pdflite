@@ -5,6 +5,7 @@
 #include <sc/pdflite/encryption.h>
 #include <sc/pdflite/file.h>
 #include <sc/pdflite/font.h>
+#include <sc/pdflite/form.h>
 #include <sc/pdflite/image.h>
 
 #include <memory>
@@ -75,6 +76,20 @@ namespace sc::pdflite {
 
         content &page_content();
 
+        // Starts recording a form (form.h) of this size: until end_form(), page_content() is the
+        // form's content (from its top-left corner, y down, as a page's) and the fonts, pictures and
+        // graphics states named are the form's resources. Forms nest: one begun while recording
+        // another is drawn into that one's content once it ends. Pictures in a form are written as
+        // they are (image_resolution() doesn't scale them: the form's size on the page isn't known).
+        // Throws std::invalid_argument for a size that isn't above 0 and finite.
+        void begin_form(const sc::size_<sc::distance> &size);
+
+        // Finishes the form begun last and goes back to what was recorded before it (the current
+        // page, or the form it's in); draw it with image() and content::draw(). Throws
+        // std::logic_error when no form is being recorded, or its content isn't complete (an open
+        // q, text object or path).
+        [[nodiscard]] form end_form();
+
         // The resource name ("F1") of a built-in font in the current page's resources, adding it
         // there (and to the file, once) the first time: one of sc-graphics' twelve Latin standard
         // fonts (sc::graphics::standard_font::face::helvetica_bold, ...), written in WinAnsiEncoding. Their
@@ -144,7 +159,7 @@ namespace sc::pdflite {
         void protect(const protection &settings);
 
         // Finishes the file. Throws std::logic_error when a page's content isn't complete (an open
-        // q, text object or path), std::runtime_error when writing failed; nothing can be added
+        // q, text object or path) or a form is still being recorded, std::runtime_error when writing failed; nothing can be added
         // afterwards. Calling it again does nothing.
         void close();
 
@@ -186,11 +201,15 @@ namespace sc::pdflite {
 
         void check_open() const;
 
+        // What's being drawn on: the form recorded last, else the current page.
+        page_state &target();
+
         file file_;
         double width_, height_; // the document's: for add_page() without a size
         std::uint32_t pages_id_;
         std::vector<page_state> pages_;
         std::size_t current_ = 0;
+        std::vector<page_state> forms_; // being recorded, the innermost last
         std::map<sc::graphics::standard_font::face, std::uint32_t> fonts_; // each font: its object
         struct written_image {
             std::shared_ptr<const pdflite::image> picture; // held, so its identity stays unique

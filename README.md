@@ -40,6 +40,11 @@ What it writes so far:
 - **SVG drawings** (`pdflite/svg.h`), read by sc-graphics (`sc::graphics::drawing`) and written as a form:
   vectors, sharp at any size, placed like a picture. Strokes, fills (nonzero or even-odd), clips,
   transparency, text in the built-in fonts and the PNGs or JPEGs in it.
+- **Forms** (`pdflite/form.h`): content drawn once and placed many times. `document::begin_form(size)`
+  makes the drawing calls and the fonts, pictures and graphics states they name go into a form until
+  `end_form()`, which returns it to place like a picture. The writer draws a shared
+  `sc::graphics::drawing` (`canvas.draw(shared_ptr, box)`) so: one form however often it's shown,
+  its text in the embedded fonts as the pages' is.
 - **Embedded fonts** (`pdflite/font.h`): any font FreeType reads, found as an `sc::graphics::font` asks
   (fontconfig) or from a file, embedded as a subset of the glyphs used: a TrueType program made
   from FreeType's outlines (a variable font's at the instance asked for, a CFF font's curves turned
